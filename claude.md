@@ -1358,3 +1358,61 @@ dry run surviving a lookup that raises (a preview exists to show all 17
 at once; one bad lookup must not 500 the batch and hide the other 16).
 
 132 tests passing overall.
+
+# IndiHomes retired: switch to propOG's copy of the API (2026-12-11)
+
+Branch `feat/indihomes-retirement`. **The runbook below is written, not run.** Nothing on the VM was changed.
+
+IndiHomes' API (`api.indihomes.co.in`) and Cosmos DB are being shut down. propOG serves the same API, same paths and the same JSON, at `/compat/indihomes/api/v1` behind a Bearer token. **No code change is needed here**: `integrations/indihomes_client.py` already appends `/get-new-leads`, `/fetchProjectByName`, `/fetchProject`, `/fetchPaginatedFilteredProjectList` and `/update-leads-by-id/{id}` to `INDIHOMES_BASE_URL`, and already sends `Authorization: Bearer $INDIHOMES_API_KEY` when it is set. Checked on 11 Dec against a local propOG with the export imported:
+- `dry_run_leads.py` runs clean.
+- The four-tier resolver gives the same answers as on live IndiHomes.
+- `get-new-leads` parses: propOG sends `_id` where IndiHomes sent `id`; `models.Lead` takes either.
+
+What propOG answers differently, by design:
+- `get-new-leads` comes from propOG's Lead Capture, not the IndiHomes CRM. IndiHomes' history (everything imported from its CRM) is **never** returned. Leads propOG captured itself are: its own Meta/Housing pulls, website and referrals. Hence the checkpoint step below.
+- `update-leads-by-id` records `{"status": ...}` in propOG as a `campaign_status` edit, and `get-new-leads` returns it as `status`.
+- One lead per enquiry, as IndiHomes' CRM had it, with a rule decided on 11 Dec 2026:
+  - a phone's first enquiry comes as `pg_<leadId>`;
+  - a later enquiry about a **different** project comes as a new lead, `pg_<leadId>_t<touchId>`. It gets its own template, because this service dedupes on lead id plus template;
+  - a later enquiry about the same project, or with no project, is not returned.
+- `status` is the phone's latest campaign status, the same on all of its enquiries. This service doesn't read it.
+
+Open item, left as it is by decision: a lead with a `projectCode` but no `projectName` never resolves. `resolve_raw_project` passes the code to `fetchProject?id=`, which takes the internal id. It behaves the same on IndiHomes and propOG and predates this change.
+
+New scripts:
+- `scripts/compare_indihomes_vs_propog.py --old ... --new ... --token ...` is read-only. Projects must be identical (10 codes, 10 ids, eight list queries); `get-new-leads` is checked by shape only. Exit 1 on any project difference. Same file in V1.
+- `scripts/set_checkpoint.py --at <ISO with zone>|now` validates the time, stores UTC, and writes atomically through `utils/checkpoint`.
+
+**There is no WATI dry-run switch in this service.** `LEAD_ROUTING_DRY_RUN` and `OS_EVENTS_DRY_RUN` cover only those two outputs. The safe preview is `scripts/dry_run_leads.py`: read-only, it sends no template, changes no status and leaves the checkpoint alone. It prints lead details, so run it on the VM only.
+
+## Runbook: cutover (on `indihomes-prod-az`)
+
+Each step has its rollback. `OS_EVENTS_URL` stays as it is.
+
+1. **Prerequisite:** propOG's compat API is live (propOG `.context/indihomes-retired.md`, steps 1–3). You have its `INDIHOMES_COMPAT_TOKEN`, here `$T`.
+2. **Compare, while IndiHomes still answers.** From `/opt/indihomes-phase2`:
+   `.venv/bin/python scripts/compare_indihomes_vs_propog.py --old https://api.indihomes.co.in/api/v1 --new http://172.16.0.4:3001/compat/indihomes/api/v1 --token "$T"`
+   It must end "All project checks identical." and exit 0. If not, stop here.
+3. **Preview what the first poll would see.** Load the env file and override the base and key for this one command only:
+   `sudo bash -c 'set -a; . /etc/indihomes/phase2.env; set +a; INDIHOMES_BASE_URL=http://172.16.0.4:3001/compat/indihomes/api/v1 INDIHOMES_API_KEY='"$T"' /opt/indihomes-phase2/.venv/bin/python /opt/indihomes-phase2/scripts/dry_run_leads.py'`
+   Expect this to list propOG's own leads since the current checkpoint: they are what step 5's checkpoint keeps from being campaigned.
+4. **Stop the service** once the nginx log shows no request in the last 60 s: `sudo systemctl stop indihomes-phase2`. A running worker would overwrite the checkpoint in step 5.
+   *Rollback:* `sudo systemctl start indihomes-phase2`.
+5. **Switch.**
+   - Back up `/etc/indihomes/phase2.env` with a timestamp.
+   - Set:
+     ```
+     INDIHOMES_BASE_URL=http://172.16.0.4:3001/compat/indihomes/api/v1
+     INDIHOMES_API_KEY=<propOG INDIHOMES_COMPAT_TOKEN>
+     ```
+     (Public fallback if the private address is unreachable: `https://api.propog.co/compat/indihomes/api/v1`.)
+   - Set the checkpoint to now, as the service's user with the same env:
+     `sudo bash -c 'set -a; . /etc/indihomes/phase2.env; set +a; cd /opt/indihomes-phase2 && .venv/bin/python scripts/set_checkpoint.py --at now'`
+     Write down the old value it prints.
+   *Rollback:* restore the env-file backup, and run `set_checkpoint.py --at <old value>`.
+6. **Start and watch.** Run `sudo systemctl start indihomes-phase2`, then check:
+   - `/health` is OK;
+   - `journalctl -u indihomes-phase2` shows `GET .../compat/indihomes/api/v1/get-new-leads ... 200` each cycle and no 401.
+   - The first real lead after the switch gets its template, and propOG's Lead Capture shows its `campaign_status` edit.
+   *Rollback:* stop, then step 5's rollback, then start. This only works while IndiHomes is still up.
+7. **After IndiHomes is shut down** there is no rollback to it. propOG is the source.
