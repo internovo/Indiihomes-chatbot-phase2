@@ -1371,7 +1371,13 @@ IndiHomes' API (`api.indihomes.co.in`) and Cosmos DB are being shut down. propOG
 What propOG answers differently, by design:
 - `get-new-leads` comes from propOG's Lead Capture, not the IndiHomes CRM. IndiHomes' history (everything imported from its CRM) is **never** returned. Leads propOG captured itself are: its own Meta/Housing pulls, website and referrals. Hence the checkpoint step below.
 - `update-leads-by-id` records `{"status": ...}` in propOG as a `campaign_status` edit, and `get-new-leads` returns it as `status`.
-- A repeat enquiry from a phone propOG already has is merged into the existing lead and is not returned again (IndiHomes' CRM made a new row per enquiry).
+- One lead per enquiry, as IndiHomes' CRM had it, with a rule decided on 11 Dec 2026:
+  - a phone's first enquiry comes as `pg_<leadId>`;
+  - a later enquiry about a **different** project comes as a new lead, `pg_<leadId>_t<touchId>`. It gets its own template, because this service dedupes on lead id plus template;
+  - a later enquiry about the same project, or with no project, is not returned.
+- `status` is the phone's latest campaign status, the same on all of its enquiries. This service doesn't read it.
+
+Open item, left as it is by decision: a lead with a `projectCode` but no `projectName` never resolves. `resolve_raw_project` passes the code to `fetchProject?id=`, which takes the internal id. It behaves the same on IndiHomes and propOG and predates this change.
 
 New scripts:
 - `scripts/compare_indihomes_vs_propog.py --old ... --new ... --token ...` is read-only. Projects must be identical (10 codes, 10 ids, eight list queries); `get-new-leads` is checked by shape only. Exit 1 on any project difference. Same file in V1.
