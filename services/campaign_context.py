@@ -38,6 +38,13 @@ _CONTEXT_PATH = state_path("campaign_context.json")
 # In-memory cache - populated on first access from disk, then kept
 # in sync by remember(). Never cleared in production code paths.
 _phone_to_project_code: dict[str, str] = {}
+# phone -> the project NAMES this lead was campaigned for (the name Lead
+# Capture gave, then the catalogue's display name), so
+# POST /property-detail-propog can find the same project on propOG by
+# name. propOG has no IndiHomes project codes, so the code above is no
+# use to it. Stored under "names" in the same file; a file written
+# before this existed simply has no "names" key.
+_phone_to_project_names: dict[str, list[str]] = {}
 _loaded_from_disk = False
 
 
@@ -53,6 +60,11 @@ def _load_from_disk() -> None:
         context = data.get("context", {})
         if isinstance(context, dict):
             _phone_to_project_code.update(context)
+        names = data.get("names", {})
+        if isinstance(names, dict):
+            _phone_to_project_names.update(
+                {k: [str(n) for n in v if n] for k, v in names.items() if isinstance(v, list)}
+            )
             logger.info(
                 "Loaded %d phone->project_code entries from %s",
                 len(context), _CONTEXT_PATH,
@@ -69,7 +81,10 @@ def _write_to_disk() -> None:
     tmp_path = _CONTEXT_PATH + ".tmp"
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump({"context": dict(_phone_to_project_code)}, f, indent=4, sort_keys=True)
+            json.dump(
+                {"context": dict(_phone_to_project_code), "names": dict(_phone_to_project_names)},
+                f, indent=4, sort_keys=True,
+            )
         os.replace(tmp_path, _CONTEXT_PATH)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not persist campaign_context to disk (%s) - in-memory only for now.", exc)
@@ -92,8 +107,35 @@ def get_project_code(phone: str) -> str | None:
     return _phone_to_project_code.get(phone)
 
 
+def remember_names(phone: str, *names: str | None) -> None:
+    """Records the project name(s) a lead was campaigned for, first one
+    first. Blanks and repeats (case/whitespace-insensitive) are dropped.
+    Replaces what was stored for this phone: the latest campaign is the
+    one the lead's "View Details" tap is about."""
+    _load_from_disk()
+    if not phone:
+        return
+    kept: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        clean = " ".join((name or "").split())
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            kept.append(clean)
+    if not kept or _phone_to_project_names.get(phone) == kept:
+        return
+    _phone_to_project_names[phone] = kept
+    _write_to_disk()
+
+
+def get_project_names(phone: str) -> list[str]:
+    _load_from_disk()
+    return list(_phone_to_project_names.get(phone, []))
+
+
 def clear() -> None:
     """Test helper - not used by production code paths."""
     global _loaded_from_disk
     _phone_to_project_code.clear()
+    _phone_to_project_names.clear()
     _loaded_from_disk = False

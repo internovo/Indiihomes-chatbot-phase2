@@ -95,6 +95,23 @@ async def test_process_lead_success_path():
 
 
 @pytest.mark.asyncio
+async def test_process_lead_remembers_the_project_names_for_propog_view_details():
+    """POST /property-detail-propog finds the project on propOG by name,
+    so the send records the lead's own project name first, then the
+    catalogue's display name."""
+    from services import campaign_context
+
+    lead = Lead(_id="2", phone="919876543211", lead_source="Meta", projectName="Godrej Reserve")
+    indihomes = FakeIndihomesClient(project={"projectName": "INV_KE_900", "displayName": "Godrej Reserve Kandivali"})
+    wati = FakeWatiClient()
+
+    record = await campaign_service.process_lead(lead, indihomes, wati)
+
+    assert record.status == CampaignStatus.TEMPLATE_SENT
+    assert campaign_context.get_project_names("919876543211") == ["Godrej Reserve", "Godrej Reserve Kandivali"]
+
+
+@pytest.mark.asyncio
 async def test_process_lead_notifies_advisor_when_property_unresolved(fake_email_client):
     """CHANGED 3 Sep 2026 - this used to assert RETRYING.
 

@@ -153,6 +153,10 @@ async def process_lead(
         # the WATI flow calls back before a project_code contact
         # attribute is set on the contact.
         campaign_context.remember(lead.phone, prop.project_code)
+        # The names too, for POST /property-detail-propog: propOG finds a
+        # project by name, not by IndiHomes code. The lead's own name
+        # (what Lead Capture / the ad form called it) first.
+        campaign_context.remember_names(lead.phone, lead.project_name, prop.project_name)
         logger.info(
     "Remembering phone=%s project_code=%s project_name=%s",
     lead.phone,
