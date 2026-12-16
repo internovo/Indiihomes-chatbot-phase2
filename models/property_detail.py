@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field
 class PropertyDetailRequest(BaseModel):
     phone: str
     project_code: Optional[str] = Field(default=None, alias="projectCode")
+    # Only POST /property-detail-propog reads this: a project name to find
+    # on propOG, if the flow has one. Optional; the phone is enough.
+    project_name: Optional[str] = Field(default=None, alias="projectName")
 
     model_config = {"populate_by_name": True, "extra": "ignore"}
 
