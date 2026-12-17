@@ -335,3 +335,55 @@ def test_remember_names_drops_blanks_and_repeats_and_survives_a_restart():
     campaign_context._phone_to_project_names.clear()
     campaign_context._loaded_from_disk = False
     assert campaign_context.get_project_names("919867700010") == ["Godrej Reserve", "GR Kandivali"]
+
+
+# --- the card message (detail), sent whole so WATI can't merge its lines ----
+
+REAL_GODREJ = {  # the live record's shape, 17 Dec 2026
+    "slug": "godrej-reserve-kandivali-east", "name": "Godrej Reserve Wing 1", "developer": "Godrej Properties",
+    "locality": "Kandivali East", "microLocality": "Akurli", "possession": {"developer": "2030-06"},
+    "configurations": [
+        {"bhk": 2, "carpetAreaSqft": [766, 822], "startingPrice": 23500000, "priceTypeLabel": "onwards"},
+        {"bhk": 3, "startingPrice": 59400000, "priceTypeLabel": "onwards"},
+        {"bhk": 4, "startingPrice": 72500000, "priceTypeLabel": "onwards"},
+    ],
+    "media": {"images": []},
+}
+
+
+def test_card_is_one_message_with_a_line_per_bhk():
+    assert svc.card_text(REAL_GODREJ) == (
+        "*Godrej Reserve Wing 1*\n"
+        "by Godrej Properties\n"
+        "\U0001F4CD Akurli, Kandivali East\n"
+        "\n"
+        "\U0001F3E0 2 BHK \u00b7 766\u2013822 sq ft \u00b7 ₹2.35 Cr onwards\n"
+        "\U0001F3E0 3 BHK \u00b7 ₹5.94 Cr onwards\n"
+        "\U0001F3E0 4 BHK \u00b7 ₹7.25 Cr onwards\n"
+        "\n"
+        "\U0001F4C5 Possession: Jun 2030"
+    )
+    assert svc.to_response(REAL_GODREJ, FakePropog().absolute).detail == svc.card_text(REAL_GODREJ)
+
+
+def test_bhk_lines_merge_rows_of_one_bhk_and_say_what_is_missing():
+    project = {"configurations": [
+        {"bhk": 2, "carpetAreaSqft": [700, 720], "startingPrice": 21000000},
+        {"bhk": 2, "carpetAreaSqft": [740, 760], "startingPrice": 19500000, "priceTypeLabel": "all inclusive"},
+        {"bhk": 3},
+    ]}
+    assert svc.bhk_lines(project) == [
+        "\U0001F3E0 2 BHK \u00b7 700\u2013760 sq ft \u00b7 ₹1.95 Cr all inclusive",
+        "\U0001F3E0 3 BHK \u00b7 price on request",
+    ]
+    assert svc.bhk_lines({**project, "priceToConfirm": True})[1] == "\U0001F3E0 3 BHK \u00b7 price to be confirmed"
+
+
+def test_developer_already_in_the_name_is_not_repeated():
+    card = svc.card_text({**REAL_GODREJ, "name": "Godrej Properties Reserve"})
+    assert "by Godrej" not in card
+
+
+def test_found_no_card_is_honest_and_never_blank():
+    assert svc.not_found("Narang Vivenda").detail.startswith("*Narang Vivenda*\n\n")
+    assert svc.not_found().detail.startswith("*The project in our message*")

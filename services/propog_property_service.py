@@ -185,6 +185,61 @@ def location_text(project: dict) -> str:
     return locality or micro or NOT_YET
 
 
+def _area(area) -> Optional[str]:
+    if isinstance(area, (list, tuple)) and len(area) == 2 and all(isinstance(x, (int, float)) for x in area):
+        lo, hi = area
+        return f"{lo:,.0f} sq ft" if lo == hi else f"{lo:,.0f}\u2013{hi:,.0f} sq ft"
+    return None
+
+
+def bhk_lines(project: dict) -> list[str]:
+    """One line per BHK, only what propOG holds for that BHK:
+    "🏠 2 BHK · 766–822 sq ft · ₹2.35 Cr onwards". A price the site marks
+    as not confirmed says so; a BHK with no price says "price on request".
+    One line per BHK because a single range across them read wrong: a
+    project with 2, 3 and 4 BHK showed only the 2 BHK's carpet area."""
+    by_bhk: dict = {}
+    for c in project.get("configurations") or []:
+        if isinstance(c, dict) and isinstance(c.get("bhk"), (int, float)):
+            by_bhk.setdefault(c["bhk"], []).append(c)
+    lines = []
+    for bhk in sorted(by_bhk):
+        rows = by_bhk[bhk]
+        areas = [r["carpetAreaSqft"] for r in rows if _area(r.get("carpetAreaSqft"))]
+        prices = [r for r in rows if isinstance(r.get("startingPrice"), (int, float)) and r["startingPrice"] > 0]
+        parts = [f"{_bhk(bhk)} BHK"]
+        if areas:
+            parts.append(_area([min(a[0] for a in areas), max(a[1] for a in areas)]))
+        if prices:
+            cheapest = min(prices, key=lambda r: r["startingPrice"])
+            label = (cheapest.get("priceTypeLabel") or "onwards").strip()
+            price = f"{money(cheapest['startingPrice'])} {label}"
+            parts.append(f"{price} (to be confirmed)" if project.get("priceToConfirm") else price)
+        else:
+            parts.append("price to be confirmed" if project.get("priceToConfirm") else "price on request")
+        lines.append("\U0001F3E0 " + " \u00b7 ".join(parts))
+    return lines
+
+
+def card_text(project: dict) -> str:
+    """The whole "View Details" message, ready to send as it is.
+
+    Built here rather than in the WATI message node because WATI joined
+    the node's lines into one (seen live, 17 Dec 2026), and because a
+    change of wording is then a deploy, not a flow edit. WhatsApp shows
+    *text* as bold. Blank lines group the name, the homes and the date."""
+    name = project.get("name") or ""
+    developer = (project.get("developer") or "").strip()
+    head = [f"*{name}*"]
+    if developer and developer.lower() not in name.lower():
+        head.append(f"by {developer}")
+    head.append(f"\U0001F4CD {location_text(project)}")
+    homes = bhk_lines(project) or [f"\U0001F3E0 {NOT_YET}"]
+    possession = project.get("possession") or {}
+    when = month_text(possession.get("developer") or possession.get("rera"))
+    return "\n".join(head) + "\n\n" + "\n".join(homes) + f"\n\n\U0001F4C5 Possession: {when}"
+
+
 def to_response(project: dict, absolute) -> PropertyDetailResponse:
     configs = [c for c in project.get("configurations") or [] if isinstance(c, dict)]
     possession = project.get("possession") or {}
@@ -198,14 +253,7 @@ def to_response(project: dict, absolute) -> PropertyDetailResponse:
     carpet = carpet_text(configs)
     price = price_text(project)
     when = month_text(possession.get("developer") or possession.get("rera"))
-    detail = "\n".join([
-        f"*{name}*",
-        f"\U0001F4CD {location}",
-        f"\U0001F3E0 {configurations}",
-        f"\U0001F4D0 Carpet area: {carpet}",
-        f"\U0001F4B0 {price}",
-        f"\U0001F4C5 Possession: {when}",
-    ])
+    detail = card_text(project)
     return PropertyDetailResponse(
         found="yes", project_confirmed="yes", code=project.get("slug") or "", project_name=name,
         detail=detail, location=location, price_range=price, configurations=configurations,
@@ -227,9 +275,14 @@ def not_found(name: str = "") -> PropertyDetailResponse:
     {{project_name}}?", and "Yes" then prints the card. Every card field is
     set, to "Not available yet", so that card never shows another
     project's values left on the contact from an earlier tap."""
+    shown = name or UNKNOWN_PROJECT
     return PropertyDetailResponse(
-        found="no", project_confirmed="no", project_name=name or UNKNOWN_PROJECT, location=NOT_YET,
+        found="no", project_confirmed="no", project_name=shown, location=NOT_YET,
         configurations=NOT_YET, carpet_area=NOT_YET, price_range=NOT_YET, possession_date=NOT_YET,
+        # The card "Yes, that's right" then prints: honest, and never another
+        # project's card left on the contact from an earlier tap.
+        detail=f"*{shown[:1].upper() + shown[1:]}*\n\nThe latest details for this project aren't on propOG yet. "
+               "An advisor will share them with you shortly.",
     )
 
 
