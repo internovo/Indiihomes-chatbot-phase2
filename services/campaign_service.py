@@ -214,18 +214,26 @@ async def process_lead(
                 }, idempotency_key=f"{lead.id}:template_sent:{payload['template_name']}")
                 # Writes last_campaign_template onto the WATI contact so the
                 # 24h follow-up Automation Rules (housing side) can filter on
-                # it - see claude.md, "24h follow-up wiring". Best-effort and
+                # it - see claude.md, "24h follow-up wiring". Also writes
+                # project_name, the project this template named ({{2}}), so
+                # the "View Details" flow can send it back to
+                # /property-detail-propog and never print a bare
+                # {{project_name}} (found live, 17 Dec 2026: a contact with
+                # no project_name attribute got the literal placeholder).
+                # project_name already exists in WATI: the flow's webhook
+                # saves it. Best-effort and
                 # deliberately outside the lock/critical section's error
                 # handling: if this fails, the customer's message has ALREADY
                 # sent successfully - a WATI-side attribute write failing must
                 # never be treated as the send itself failing.
                 try:
                     await wati_client.update_contact_attributes(
-                        lead.phone, {"last_campaign_template": payload["template_name"]}
+                        lead.phone,
+                        {"last_campaign_template": payload["template_name"], "project_name": prop.project_name},
                     )
                 except Exception as exc:  # noqa: BLE001 - never let this affect the send outcome above
                     logger.warning(
-                        "Sent template to lead %s but failed to write last_campaign_template attribute: %s",
+                        "Sent template to lead %s but failed to write contact attributes: %s",
                         lead.id, exc,
                     )
                 record.mark_sent()

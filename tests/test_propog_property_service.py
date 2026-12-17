@@ -230,6 +230,8 @@ async def test_no_known_project_is_found_no_with_every_card_field_set():
     r = await svc.resolve(FakePropog(), FakeIndihomes(), "919867700005")
     assert r.found == "no" and r.project_confirmed == "no"
     assert r.location == r.carpet_area == r.price_range == svc.NOT_YET
+    # Never blank: WATI drops an empty value and prints "{{project_name}}".
+    assert r.project_name == svc.UNKNOWN_PROJECT
 
 
 @pytest.mark.asyncio
@@ -255,6 +257,15 @@ async def test_record_with_another_name_is_refused():
 
 
 # --- the route -------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_project_name_from_the_wati_contact_works_with_nothing_remembered():
+    """The flow sends {{project_name}}, set on the contact when the template
+    went out. That alone is enough, even if this server never saw the send."""
+    propog = FakePropog({"godrej-reserve-kandivali-east": GODREJ})
+    r = await svc.resolve(propog, FakeIndihomes(), "919867700011", project_name="Godrej Reserve")
+    assert r.found == "yes" and r.code == "godrej-reserve-kandivali-east"
+
 
 @pytest.mark.asyncio
 async def test_route_reads_projectName_alias(monkeypatch):

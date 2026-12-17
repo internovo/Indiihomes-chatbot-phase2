@@ -216,13 +216,19 @@ def to_response(project: dict, absolute) -> PropertyDetailResponse:
 
 # --- the endpoint's work ------------------------------------------------
 
+# Shown as {{project_name}} when no project name is known at all. Never
+# blank: WATI does not store an empty value, so a blank here leaves the
+# contact without the attribute and the message prints "{{project_name}}".
+UNKNOWN_PROJECT = "the project in our message"
+
+
 def not_found(name: str = "") -> PropertyDetailResponse:
     """found=no sends the flow to "Just to confirm - are you interested in
     {{project_name}}?", and "Yes" then prints the card. Every card field is
     set, to "Not available yet", so that card never shows another
     project's values left on the contact from an earlier tap."""
     return PropertyDetailResponse(
-        found="no", project_confirmed="no", project_name=name, location=NOT_YET,
+        found="no", project_confirmed="no", project_name=name or UNKNOWN_PROJECT, location=NOT_YET,
         configurations=NOT_YET, carpet_area=NOT_YET, price_range=NOT_YET, possession_date=NOT_YET,
     )
 
