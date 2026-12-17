@@ -1421,7 +1421,7 @@ Each step has its rollback. `OS_EVENTS_URL` stays as it is.
 
 # "View Details" from propOG (2026-12-16)
 
-Branch `feat/propog-view-details`. **Not deployed.** The live flow is unchanged.
+Branch `feat/propog-view-details` (PR #4). **Live since 17 Dec 2026, 18:27 IST:** deployed to `indihomes-prod-az` (`c6e7d0a`), and the WATI keyword "View Details" now starts the chatbot **propog-phase2-meta-test**. To undo in WATI: Automations -> Keyword Action -> "View Details" -> pick azure-phase2 again.
 
 ## How "View Details" works (read from WATI on 16 Dec)
 
@@ -1438,15 +1438,27 @@ Branch `feat/propog-view-details`. **Not deployed.** The live flow is unchanged.
 - `campaign_context.remember_names()`: `process_lead` now also records the lead's project name, then the catalogue's display name, in `state/campaign_context.json` under `"names"`. Old files without the key load as before.
 - `PROPOG_SITE_URL` (default `https://propog.co`), `PROPOG_TIMEOUT_SECONDS`.
 
-## The test chatbot (in WATI, made 16 Dec)
+## The chatbot (in WATI, made 16 Dec, live 17 Dec)
 
-**propog-phase2-test**: azure-phase2 exported and re-imported with five nodes changed, nothing else (edges compared equal after import):
+**propog-phase2-meta-test** (imported as propog-phase2-test, renamed): azure-phase2 exported and re-imported with five nodes changed, nothing else (edges compared equal after import):
 - `camp_webhook-detail` -> `.../v2/property-detail-propog`;
 - footers of `camp_buttons-confirm` / `camp_buttons-next`: "Indihomes" -> "propOG";
 - `camp_message-handoff` / `camp_message-advisor`: "an Indihomes advisor" -> "a propOG advisor".
-No keyword starts it: "View Details" still starts azure-phase2.
+Changed on 17 Dec, after the first live tests:
+- `camp_webhook-detail` body also sends `"projectName": "{{project_name}}"` (set on the contact at send time, see below), and saves the response's `detail` as the contact attribute `property_card`.
+- `camp_message-detail` prints only `{{property_card}}`: the server builds the whole card, because WATI joined the node's paragraphs into one line.
+- `camp_question-slotpick`: one paragraph with line breaks inside (Shift+Enter), for the same reason.
+- `camp_message-bookconfirm`: "Appointment confirmed for {{slot_label}}. Our Advisor from propOG will Contact you shortly." (the calendar-invite line was dropped).
 
-## To test
+azure-phase2 is unchanged and no longer started by any keyword.
+
+## Also on 17 Dec
+
+- `process_lead` and `scripts/send_test_property_template.py` write `project_name` (the template's project) onto the WATI contact. A test send outside `process_lead` had left the server without the project, and the bot printed `{{project_name}}` literally.
+- The card shows the name the lead saw in the template ("Godrej Reserve"), not propOG's record name ("Godrej Reserve Wing 1"), and one line per BHK.
+- `propog_meta` was approved; a real tap on its "View Details " button (trailing space) did start the bot, so the space is harmless.
+
+## To test (done 17 Dec; kept for the next change)
 
 1. Deploy this branch to `indihomes-prod-az` (nginx already sends `/v2/*` here). `/property-detail` keeps serving the live flow meanwhile.
 2. `curl -X POST .../v2/property-detail-propog -H 'Content-Type: application/json' -d '{"phone":"91XXXXXXXXXX","projectName":"Godrej Reserve"}'` returns `found: "yes"` and the card fields.
