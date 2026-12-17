@@ -50,6 +50,15 @@ async def main(raw_phone: str, name: str, project_name: str):
 
     print("WATI response:")
     print(result)
+    # Same as a real send (campaign_service.process_lead): put the project
+    # on the contact, so "View Details" knows which project it is about.
+    try:
+        await client.update_contact_attributes(
+            phone, {"last_campaign_template": template_name, "project_name": project_name}
+        )
+        print(f"Contact attribute project_name set to {project_name!r}")
+    except Exception as exc:  # noqa: BLE001 - a diagnostic script
+        print(f"!! could not set the project_name attribute: {exc}")
     print(f"\nCheck {phone}'s WhatsApp to confirm delivery.")
 
 

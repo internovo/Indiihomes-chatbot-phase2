@@ -95,6 +95,50 @@ async def test_process_lead_success_path():
 
 
 @pytest.mark.asyncio
+async def test_process_lead_puts_the_project_on_the_wati_contact():
+    """The View Details flow sends {{project_name}} back to the server. A
+    contact without the attribute printed the literal placeholder (17 Dec
+    2026), so every send sets it to the project the template named."""
+    class RecordingWati(FakeWatiClient):
+        def __init__(self):
+            super().__init__()
+            self.attributes = None
+
+        async def update_contact_attributes(self, phone, attributes):
+            self.attributes = (phone, attributes)
+            return {"result": True}
+
+    lead = Lead(_id="3", phone="919876543212", lead_source="Meta", projectName="Godrej Reserve")
+    indihomes = FakeIndihomesClient(project={"projectName": "INV_KE_900", "displayName": "Godrej Reserve"})
+    wati = RecordingWati()
+
+    record = await campaign_service.process_lead(lead, indihomes, wati)
+
+    assert record.status == CampaignStatus.TEMPLATE_SENT
+    phone, attrs = wati.attributes
+    assert phone == "919876543212"
+    assert attrs["project_name"] == "Godrej Reserve"
+    assert attrs["last_campaign_template"] == wati.sent[1]
+
+
+@pytest.mark.asyncio
+async def test_process_lead_remembers_the_project_names_for_propog_view_details():
+    """POST /property-detail-propog finds the project on propOG by name,
+    so the send records the lead's own project name first, then the
+    catalogue's display name."""
+    from services import campaign_context
+
+    lead = Lead(_id="2", phone="919876543211", lead_source="Meta", projectName="Godrej Reserve")
+    indihomes = FakeIndihomesClient(project={"projectName": "INV_KE_900", "displayName": "Godrej Reserve Kandivali"})
+    wati = FakeWatiClient()
+
+    record = await campaign_service.process_lead(lead, indihomes, wati)
+
+    assert record.status == CampaignStatus.TEMPLATE_SENT
+    assert campaign_context.get_project_names("919876543211") == ["Godrej Reserve", "Godrej Reserve Kandivali"]
+
+
+@pytest.mark.asyncio
 async def test_process_lead_notifies_advisor_when_property_unresolved(fake_email_client):
     """CHANGED 3 Sep 2026 - this used to assert RETRYING.
 

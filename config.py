@@ -12,6 +12,16 @@ class Settings(BaseSettings):
     indihomes_base_url: str = "https://api.indihomes.co.in/api/v1"
     indihomes_api_key: str = ""
 
+    # --- propOG website (POST /property-detail-propog) ---
+    # The public site, not its internal API: the API has no public
+    # address (propog-prototypes infra/nginx/propog.conf). Two public
+    # routes are read, server to server, so no page view is recorded:
+    #   /sitemaps/projects.xml        every slug buyers can see
+    #   /api/projects?slugs=<slug>    the full project record
+    # See integrations/propog_client.py. Env var: PROPOG_SITE_URL.
+    propog_site_url: str = "https://propog.co"
+    propog_timeout_seconds: int = 15
+
     # --- WATI ---
     wati_api_key: str = ""
     wati_endpoint: str = "https://live-mt-server.wati.io"

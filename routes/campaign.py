@@ -13,10 +13,11 @@ instead.
 from fastapi import APIRouter
 
 from integrations.indihomes_client import get_indihomes_client
+from integrations.propog_client import get_propog_client
 from models.interpret import InterpretMessageRequest, InterpretMessageResponse
 from models.notify import NotifyAdvisorRequest, NotifyAdvisorResponse
 from models.property_detail import PropertyDetailRequest, PropertyDetailResponse
-from services import campaign_intent_router, campaign_property_service, notify_service
+from services import campaign_intent_router, campaign_property_service, notify_service, propog_property_service
 from utils import opted_out_store
 from utils.helpers import normalize_phone
 from utils.logger import get_logger
@@ -56,6 +57,20 @@ async def property_detail(payload: PropertyDetailRequest) -> PropertyDetailRespo
     client = get_indihomes_client()
     return await campaign_property_service.resolve_campaign_property(
         client, payload.phone, payload.project_code
+    )
+
+
+@router.post("/property-detail-propog", response_model=PropertyDetailResponse)
+async def property_detail_propog(payload: PropertyDetailRequest) -> PropertyDetailResponse:
+    """The same "View Details" card as /property-detail, read from the
+    propOG website instead of IndiHomes' catalogue. Same request, same
+    response fields, so a WATI flow switches by changing the webhook URL
+    only. /property-detail is left exactly as it was: the live flow keeps
+    using it until this one is tested. See
+    services/propog_property_service.py for how the project is found."""
+    return await propog_property_service.resolve(
+        get_propog_client(), get_indihomes_client(), payload.phone,
+        payload.project_code, payload.project_name,
     )
 
 

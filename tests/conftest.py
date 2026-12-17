@@ -38,6 +38,7 @@ def isolate_campaign_context(tmp_path, monkeypatch):
     fake_path = tmp_path / "campaign_context.json"
     monkeypatch.setattr(campaign_context, "_CONTEXT_PATH", str(fake_path))
     monkeypatch.setattr(campaign_context, "_phone_to_project_code", {})
+    monkeypatch.setattr(campaign_context, "_phone_to_project_names", {})
     monkeypatch.setattr(campaign_context, "_loaded_from_disk", False)
     yield
 

@@ -1416,3 +1416,60 @@ Each step has its rollback. `OS_EVENTS_URL` stays as it is.
    - The first real lead after the switch gets its template, and propOG's Lead Capture shows its `campaign_status` edit.
    *Rollback:* stop, then step 5's rollback, then start. This only works while IndiHomes is still up.
 7. **After IndiHomes is shut down** there is no rollback to it. propOG is the source.
+
+---
+
+# "View Details" from propOG (2026-12-16)
+
+Branch `feat/propog-view-details` (PR #4). **Live since 17 Dec 2026, 18:27 IST:** deployed to `indihomes-prod-az` (`c6e7d0a`), and the WATI keyword "View Details" now starts the chatbot **propog-phase2-meta-test**. To undo in WATI: Automations -> Keyword Action -> "View Details" -> pick azure-phase2 again.
+
+## How "View Details" works (read from WATI on 16 Dec)
+
+- The campaign template's "View Details" is a **quick-reply** button, not a link. Its reply text hits Keyword Action "View Details" (exact match), which starts the chatbot **azure-phase2**.
+- azure-phase2's first webhook, `camp_webhook-detail`, posts `{"phone": "{{phone}}", "projectCode": "@project_code"}` to `/v2/property-detail` and saves `project_confirmed, location, price_range, configurations, carpet_area, possession_date, floor_plan_url, image_url, project_name` and `code` (as `project_code`) as Contact Attributes. `camp_condition-confirm`: `project_confirmed == "no"` asks "Just to confirm - are you interested in {{project_name}}?", otherwise the card message prints those fields.
+
+## What was built
+
+- `POST /property-detail-propog` (`routes/campaign.py`): same request, same response fields as `/property-detail`, so a flow switches by changing the webhook URL only. `/property-detail` is untouched.
+- `integrations/propog_client.py`: two public routes on the propOG site, server to server: `/sitemaps/projects.xml` (every slug buyers can see) and `/api/projects?slugs=` (the full record, the compare page's route). propOG's API has no public address, and the project **page** is never requested, so a tap is never counted as a page visit. Checked live on 16 Dec: 1,726 slugs; `godrej-reserve-kandivali-east` returns "Godrej Reserve Wing 1", Kandivali East (Akurli).
+- `services/propog_property_service.py`: finds the project by **name** (propOG has no IndiHomes codes), in this order: `projectName` on the request; the names remembered at send time; for a lead sent before this change, its remembered IndiHomes code looked up in the catalogue for a display name. Name -> slug in three ways (slug starts with the name; the name inside the slug; the slug's leading words inside the name), each accepted only when **exactly one** slug answers, and the record must then carry the name. Everything else is `found=no`, never a 500.
+  - Tried against the live sitemap with names from real leads: Godrej Reserve, Ruparel Stardom, Asmi Legacy, AnchorPoint Aviara, 38 Avenue, One Vara, Godrej Urban Park, Runwal Auris Serenity Tower 4 found; "Kolte Patil Verve" refused (two Kolte Patil slugs, neither Verve). propOG writes "marina64" and "lt" (L&T): `tokens()` evens both out.
+  - Card values are never blank: a missing one reads "Not available yet" (the site's wording). Price is "Starts at ₹2.35 Cr", "(to be confirmed)" when the site says so. `found=no` also fills every card field, so "Yes, that's right" never prints another project's values left on the contact.
+- `campaign_context.remember_names()`: `process_lead` now also records the lead's project name, then the catalogue's display name, in `state/campaign_context.json` under `"names"`. Old files without the key load as before.
+- `PROPOG_SITE_URL` (default `https://propog.co`), `PROPOG_TIMEOUT_SECONDS`.
+
+## The chatbot (in WATI, made 16 Dec, live 17 Dec)
+
+**propog-phase2-meta-test** (imported as propog-phase2-test, renamed): azure-phase2 exported and re-imported with five nodes changed, nothing else (edges compared equal after import):
+- `camp_webhook-detail` -> `.../v2/property-detail-propog`;
+- footers of `camp_buttons-confirm` / `camp_buttons-next`: "Indihomes" -> "propOG";
+- `camp_message-handoff` / `camp_message-advisor`: "an Indihomes advisor" -> "a propOG advisor".
+Changed on 17 Dec, after the first live tests:
+- `camp_webhook-detail` body also sends `"projectName": "{{project_name}}"` (set on the contact at send time, see below), and saves the response's `detail` as the contact attribute `property_card`.
+- `camp_message-detail` prints only `{{property_card}}`: the server builds the whole card, because WATI joined the node's paragraphs into one line.
+- `camp_question-slotpick`: one paragraph with line breaks inside (Shift+Enter), for the same reason.
+- `camp_message-bookconfirm`: "Appointment confirmed for {{slot_label}}. Our Advisor from propOG will Contact you shortly." (the calendar-invite line was dropped).
+
+azure-phase2 is unchanged and no longer started by any keyword.
+
+## Also on 17 Dec
+
+- `process_lead` and `scripts/send_test_property_template.py` write `project_name` (the template's project) onto the WATI contact. A test send outside `process_lead` had left the server without the project, and the bot printed `{{project_name}}` literally.
+- The card shows the name the lead saw in the template ("Godrej Reserve"), not propOG's record name ("Godrej Reserve Wing 1"), and one line per BHK.
+- `propog_meta` was approved; a real tap on its "View Details " button (trailing space) did start the bot, so the space is harmless.
+
+## To test (done 17 Dec; kept for the next change)
+
+1. Deploy this branch to `indihomes-prod-az` (nginx already sends `/v2/*` here). `/property-detail` keeps serving the live flow meanwhile.
+2. `curl -X POST .../v2/property-detail-propog -H 'Content-Type: application/json' -d '{"phone":"91XXXXXXXXXX","projectName":"Godrej Reserve"}'` returns `found: "yes"` and the card fields.
+3. In WATI, open propog-phase2-test, open `camp_webhook-detail`, **Test the request** once (WATI binds response variables on a test), then use **Test Chatbot** to your own number.
+4. Polling: no code. Follow the cutover runbook above (`INDIHOMES_BASE_URL` = propOG's compat API); `get-new-leads` then comes from Lead Capture.
+5. Template: once `propog_meta` is approved, set `WATI_TEMPLATE_NAME=propog_meta`.
+6. Going live: change azure-phase2's `camp_webhook-detail` URL and the four texts above (or point the "View Details" keyword at propog-phase2-test).
+
+## Known, not changed
+
+- **`propog_meta`'s button text is "View Details " with a trailing space** in WATI. The keyword is an exact match on "View Details". Check a real tap reaches the bot before going live; if not, fix the button text or the keyword.
+- **The template send still resolves the project in IndiHomes' catalogue** (now the compat archive, 156 projects). A lead for a project only propOG has gets no template; an advisor is emailed (`unresolved_project`). Moving that step to propOG is a separate change.
+- propOG images are `.webp`. The flow sends no image today (`camp_message-floorplan` is empty); WhatsApp image messages take JPEG/PNG, so check before adding one.
+- `EMAIL_FROM_NAME` defaults to "Indihomes Bookings" (env, not code).
