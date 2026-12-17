@@ -221,14 +221,14 @@ def bhk_lines(project: dict) -> list[str]:
     return lines
 
 
-def card_text(project: dict) -> str:
+def card_text(project: dict, display_name: Optional[str] = None) -> str:
     """The whole "View Details" message, ready to send as it is.
 
     Built here rather than in the WATI message node because WATI joined
     the node's lines into one (seen live, 17 Dec 2026), and because a
     change of wording is then a deploy, not a flow edit. WhatsApp shows
     *text* as bold. Blank lines group the name, the homes and the date."""
-    name = project.get("name") or ""
+    name = display_name or project.get("name") or ""
     developer = (project.get("developer") or "").strip()
     head = [f"*{name}*"]
     if developer and developer.lower() not in name.lower():
@@ -240,20 +240,24 @@ def card_text(project: dict) -> str:
     return "\n".join(head) + "\n\n" + "\n".join(homes) + f"\n\n\U0001F4C5 Possession: {when}"
 
 
-def to_response(project: dict, absolute) -> PropertyDetailResponse:
+def to_response(project: dict, absolute, display_name: Optional[str] = None) -> PropertyDetailResponse:
+    """display_name: the name the lead already saw in the template ("Godrej
+    Reserve"), shown in place of propOG's record name ("Godrej Reserve
+    Wing 1"), which names a wing or phase the lead never asked about.
+    Asked for on 17 Dec 2026 after the first live test."""
     configs = [c for c in project.get("configurations") or [] if isinstance(c, dict)]
     possession = project.get("possession") or {}
     media = project.get("media") or {}
     images = [i.get("src") for i in media.get("images") or [] if isinstance(i, dict) and i.get("src")]
     plans = [f.get("src") for f in media.get("floorPlans") or [] if isinstance(f, dict) and f.get("src")]
 
-    name = project.get("name") or ""
+    name = display_name or project.get("name") or ""
     location = location_text(project)
     configurations = configurations_text(configs)
     carpet = carpet_text(configs)
     price = price_text(project)
     when = month_text(possession.get("developer") or possession.get("rera"))
-    detail = card_text(project)
+    detail = card_text(project, display_name)
     return PropertyDetailResponse(
         found="yes", project_confirmed="yes", code=project.get("slug") or "", project_name=name,
         detail=detail, location=location, price_range=price, configurations=configurations,
@@ -335,7 +339,8 @@ async def resolve(propog_client, indihomes_client, phone: str, project_code: Opt
             continue
         if record and record_matches(name, record):
             logger.info("propog detail: %s -> %s (from name %r)", phone, slug, name)
-            return to_response(record, propog_client.absolute)
+            # The lead's own name for it, as the template showed it.
+            return to_response(record, propog_client.absolute, display_name=" ".join(name.split()))
         logger.warning("propog detail: %s does not carry the name %r; not used", slug, name)
 
     logger.warning("propog detail: no propOG project for %s (names %r)", phone, names)

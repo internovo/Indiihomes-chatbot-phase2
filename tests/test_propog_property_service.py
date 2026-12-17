@@ -259,6 +259,18 @@ async def test_record_with_another_name_is_refused():
 # --- the route -------------------------------------------------------------
 
 @pytest.mark.asyncio
+async def test_the_lead_sees_the_name_from_the_template_not_propogs_wing_name():
+    """propOG calls it "Godrej Reserve Wing 1"; the template said "Godrej
+    Reserve". The card and {{project_name}} keep the template's name."""
+    propog = FakePropog({"godrej-reserve-kandivali-east": {**REAL_GODREJ}})
+    r = await svc.resolve(propog, FakeIndihomes(), "919867700012", project_name="  Godrej   Reserve ")
+    assert r.found == "yes"
+    assert r.project_name == "Godrej Reserve"
+    assert r.detail.startswith("*Godrej Reserve*\nby Godrej Properties\n")
+    assert "Wing 1" not in r.detail
+
+
+@pytest.mark.asyncio
 async def test_project_name_from_the_wati_contact_works_with_nothing_remembered():
     """The flow sends {{project_name}}, set on the contact when the template
     went out. That alone is enough, even if this server never saw the send."""
